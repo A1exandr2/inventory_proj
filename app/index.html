@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Server Inventory & Management</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f8f9fa; }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .hidden { display: none !important; }
+        .navbar { box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen" class="container d-flex justify-content-center align-items-center" style="height: 100vh;">
+        <div class="card p-5" style="width: 400px;">
+            <h3 class="text-center mb-4 text-primary fw-bold">Вход в систему</h3>
+            <div id="login-error" class="alert alert-danger hidden text-center p-2"></div>
+            <input type="text" id="username" class="form-control mb-3" placeholder="Логин">
+            <input type="password" id="password" class="form-control mb-4" placeholder="Пароль">
+            <button class="btn btn-primary w-100 fw-bold" onclick="login()">Войти</button>
+        </div>
+    </div>
+
+    <div id="app-screen" class="hidden">
+        <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+            <div class="container-fluid">
+                <a class="navbar-brand fw-bold" href="#">Inventory System</a>
+                <div class="d-flex align-items-center gap-3">
+                    <span class="text-light" id="user-greeting"></span>
+                    <span class="badge bg-primary" id="user-role-badge"></span>
+                    <button class="btn btn-outline-light btn-sm" onclick="logout()">Выйти</button>
+                </div>
+            </div>
+        </nav>
+
+        <div class="container-fluid px-4">
+            
+            <div id="admin-panel" class="row mb-4 hidden">
+                <div class="col-md-6">
+                    <div class="card p-3 h-100 border-start border-primary border-4">
+                        <h5 class="fw-bold mb-3 text-secondary">Управление серверами</h5>
+                        <div class="d-flex gap-2">
+                            <input type="text" id="new-host" class="form-control" placeholder="Hostname">
+                            <input type="text" id="new-ip" class="form-control" placeholder="IP">
+                            <input type="number" id="new-cluster" class="form-control" placeholder="Cluster ID (1-3)">
+                            <button class="btn btn-primary px-4" onclick="createServer()">Создать</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card p-3 h-100 border-start border-warning border-4">
+                        <h5 class="fw-bold mb-3 text-secondary">Безопасность и Данные</h5>
+                        <div class="d-flex gap-2 w-100">
+                            <input type="text" id="new-user" class="form-control form-control-sm" placeholder="Логин">
+                            <input type="password" id="new-pass" class="form-control form-control-sm" placeholder="Пароль">
+                            <select id="new-role" class="form-select form-select-sm w-auto">
+                                <option value="1">Admin</option>
+                                <option value="3">Viewer</option>
+                            </select>
+                            <button class="btn btn-sm btn-dark" onclick="createUser()">+Юзер</button>
+                        </div>
+                        <div class="mt-3">
+                            <button class="btn btn-sm btn-info w-100 text-white fw-bold" onclick="exportData()">Скачать бэкап (JSON)</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h4 class="fw-bold m-0">Реестр серверов</h4>
+                    <select id="sort-order" class="form-select w-auto" onchange="loadServers()">
+                        <option value="asc">Сортировка: по возрастанию ID</option>
+                        <option value="desc">Сортировка: по убыванию ID</option>
+                    </select>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead class="table-light">
+                            <tr><th>ID</th><th>Хостнейм</th><th>IP</th><th>Кластер</th><th>Статус</th><th id="actions-header" class="hidden">Действия</th></tr>
+                        </thead>
+                        <tbody id="servers-table"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function checkAuth() {
+            const token = localStorage.getItem('token');
+            if (token) {
+                document.getElementById('login-screen').classList.add('hidden');
+                document.getElementById('app-screen').classList.remove('hidden');
+                document.getElementById('user-greeting').innerText = `Привет, ${localStorage.getItem('username')}!`;
+                document.getElementById('user-role-badge').innerText = localStorage.getItem('role').toUpperCase();
+                
+                // ИСПРАВЛЕН БАГ: Жестко скрываем панель для обычных юзеров
+                if (localStorage.getItem('role') === 'admin' || localStorage.getItem('role') === 'devops') {
+                    document.getElementById('admin-panel').classList.remove('hidden');
+                    document.getElementById('actions-header').classList.remove('hidden');
+                } else {
+                    document.getElementById('admin-panel').classList.add('hidden');
+                    document.getElementById('actions-header').classList.add('hidden');
+                }
+                loadServers();
+            } else {
+                document.getElementById('login-screen').classList.remove('hidden');
+                document.getElementById('app-screen').classList.add('hidden');
+            }
+        }
+
+        async function login() {
+            const u = document.getElementById('username').value;
+            const p = document.getElementById('password').value;
+            const res = await fetch('/api/login', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({username: u, password: p})
+            });
+            if (res.ok) {
+                const data = await res.json();
+                localStorage.setItem('token', data.token);
+                localStorage.setItem('role', data.role);
+                localStorage.setItem('username', data.username);
+                document.getElementById('username').value = '';
+                document.getElementById('password').value = '';
+                document.getElementById('login-error').classList.add('hidden');
+                checkAuth();
+            } else {
+                document.getElementById('login-error').innerText = "Неверный логин или пароль";
+                document.getElementById('login-error').classList.remove('hidden');
+            }
+        }
+
+        function logout() {
+            localStorage.clear();
+            checkAuth();
+        }
+
+        function getHeaders() {
+            return { 'Authorization': `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' };
+        }
+
+        async function loadServers() {
+            const sort = document.getElementById('sort-order').value;
+            const res = await fetch(`/api/servers?sort=${sort}`, { headers: getHeaders() });
+            
+            // Если токен протух или сломан - выкидываем на логин
+            if (res.status === 401) { logout(); return; }
+            
+            const servers = await res.json();
+            const tbody = document.getElementById('servers-table');
+            const isAdmin = localStorage.getItem('role') === 'admin' || localStorage.getItem('role') === 'devops';
+            tbody.innerHTML = '';
+            
+            servers.forEach(s => {
+                let badgeClass = s.status === 'active' ? 'bg-success' : (s.status === 'maintenance' ? 'bg-warning text-dark' : 'bg-secondary');
+                let buttons = '';
+                if (isAdmin) {
+                    buttons = s.status === 'active' 
+                        ? `<button class="btn btn-sm btn-outline-warning me-1" onclick="actionServer(${s.id}, 'maintenance')">В ТО</button>
+                           <button class="btn btn-sm btn-outline-danger" onclick="actionServer(${s.id}, 'archive')">В архив</button>`
+                        : `<button class="btn btn-sm btn-outline-success" onclick="actionServer(${s.id}, 'restore')">Восстановить</button>`;
+                }
+                
+                tbody.innerHTML += `
+                    <tr>
+                        <td class="fw-bold text-muted">#${s.id}</td><td>${s.hostname}</td><td>${s.ip}</td><td>${s.cluster}</td>
+                        <td><span class="badge ${badgeClass}">${s.status.toUpperCase()}</span></td>
+                        ${isAdmin ? `<td>${buttons}</td>` : ''}
+                    </tr>`;
+            });
+        }
+
+        async function createServer() {
+            const data = {
+                hostname: document.getElementById('new-host').value,
+                ip_address: document.getElementById('new-ip').value,
+                cluster_id: parseInt(document.getElementById('new-cluster').value) || 1
+            };
+            await fetch('/api/servers', { method: 'POST', headers: getHeaders(), body: JSON.stringify(data) });
+            loadServers();
+        }
+
+        async function createUser() {
+            const data = {
+                username: document.getElementById('new-user').value,
+                password: document.getElementById('new-pass').value,
+                role_id: parseInt(document.getElementById('new-role').value)
+            };
+            const res = await fetch('/api/users', { method: 'POST', headers: getHeaders(), body: JSON.stringify(data) });
+            if (res.ok) {
+                alert("Пользователь успешно создан!");
+                document.getElementById('new-user').value = '';
+                document.getElementById('new-pass').value = '';
+            } else {
+                alert("Ошибка создания пользователя");
+            }
+        }
+
+        async function actionServer(id, action) {
+            let method = action === 'archive' ? 'DELETE' : 'PUT';
+            let url = action === 'archive' ? `/api/servers/${id}` : `/api/servers/${id}/${action}`;
+            await fetch(url, { method: method, headers: getHeaders() });
+            loadServers();
+        }
+
+        function exportData() {
+            fetch('/api/export', { headers: getHeaders() })
+                .then(res => res.blob())
+                .then(blob => {
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = "backup.json";
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                });
+        }
+
+        // При запуске сразу чистим старый сломанный кэш браузера, если он есть
+        if (localStorage.getItem('token') === "undefined" || localStorage.getItem('token') === null) {
+            logout();
+        } else {
+            checkAuth();
+        }
+    </script>
+</body>
+</html>
